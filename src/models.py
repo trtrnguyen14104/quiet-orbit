@@ -20,6 +20,11 @@ def _validate_chunk_count(count: int | None, method: ChunkCountMethod) -> None:
     raise ValueError("Invalid chunk count or measurement method")
 
 
+def _validate_chunk_estimate(estimate: int | None) -> None:
+    if estimate is not None and (type(estimate) is not int or estimate < 0):
+        raise ValueError("Expected a non-negative integer chunk estimate or None")
+
+
 @dataclass(frozen=True)
 class Article:
     id: int
@@ -59,9 +64,11 @@ class IndexResult:
     remote_document_name: str
     chunks_embedded: int | None = None
     chunk_count_method: ChunkCountMethod = "unavailable"
+    chunks_estimated: int | None = None
 
     def __post_init__(self) -> None:
         _validate_chunk_count(self.chunks_embedded, self.chunk_count_method)
+        _validate_chunk_estimate(self.chunks_estimated)
 
 
 @dataclass
@@ -83,9 +90,11 @@ class RunSummary:
     duration_seconds: float | None = None
     source_complete: bool = False
     errors: list[str] = field(default_factory=list)
+    chunks_estimated: int | None = None
 
     def __post_init__(self) -> None:
         _require_utc(self.started_at)
         if self.finished_at is not None:
             _require_utc(self.finished_at)
         _validate_chunk_count(self.chunks_embedded, self.chunk_count_method)
+        _validate_chunk_estimate(self.chunks_estimated)

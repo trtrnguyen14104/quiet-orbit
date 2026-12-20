@@ -94,6 +94,37 @@ def test_index_result_defaults_to_unknown_count():
     result = IndexResult(REMOTE)
     assert result.chunks_embedded is None
     assert result.chunk_count_method == "unavailable"
+    assert result.chunks_estimated is None
+
+
+@pytest.mark.parametrize("estimate", [None, 0, 1, 4, 1000])
+def test_estimate_is_independent_of_unknown_exact_count(estimate):
+    result = IndexResult(REMOTE, chunks_estimated=estimate)
+    summary = RunSummary("run-1", TIME, chunks_estimated=estimate)
+    for model in (result, summary):
+        assert model.chunks_estimated == estimate
+        assert model.chunks_embedded is None
+        assert model.chunk_count_method == "unavailable"
+
+
+@pytest.mark.parametrize("actual", [4, 5])
+def test_exact_counts_can_agree_or_disagree_with_estimates(actual):
+    result = IndexResult(REMOTE, actual, "exact", chunks_estimated=4)
+    summary = RunSummary(
+        "run-1", TIME, chunks_embedded=actual, chunk_count_method="exact", chunks_estimated=4,
+    )
+    for model in (result, summary):
+        assert model.chunks_embedded == actual
+        assert model.chunk_count_method == "exact"
+        assert model.chunks_estimated == 4
+
+
+@pytest.mark.parametrize("estimate", [-1, 1.5, True, False, "4", []])
+def test_index_result_and_summary_reject_invalid_estimates(estimate):
+    with pytest.raises(ValueError, match="chunk estimate"):
+        IndexResult(REMOTE, chunks_estimated=estimate)
+    with pytest.raises(ValueError, match="chunk estimate"):
+        RunSummary("run-1", TIME, chunks_estimated=estimate)
 
 
 @pytest.mark.parametrize(("count", "method"), [
@@ -126,6 +157,7 @@ def test_run_summary_starts_incomplete_with_unknown_chunk_count():
     assert summary.files_uploaded == summary.files_indexed == 0
     assert summary.chunks_embedded is None
     assert summary.chunk_count_method == "unavailable"
+    assert summary.chunks_estimated is None
     assert summary.errors == []
 
 
