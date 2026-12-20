@@ -50,7 +50,8 @@ def _text(row: dict, field: str) -> str:
 
 def _article_id(row: object) -> int | None:
     value = row.get("id") if isinstance(row, dict) else None
-    return value if type(value) is int and value > 0 else None
+    # Article IDs must fit the signed 64-bit INTEGER used by SQLite.
+    return value if type(value) is int and 0 < value < 2**63 else None
 
 
 def _body_html(row: dict) -> str:

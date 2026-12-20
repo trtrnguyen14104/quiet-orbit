@@ -123,7 +123,11 @@ class _ArticleConverter(MarkdownConverter):
     def process_text(self, el: NavigableString, parent_tags: set[str] | None = None) -> str:
         if isinstance(el, _Anchor):
             return f'<a id="{escape(el)}"></a>'
-        return super().process_text(el, parent_tags)
+        text = super().process_text(el, parent_tags)
+        # Inline code bypasses escape(), but pipes still delimit table cells.
+        if parent_tags and "_noformat" in parent_tags and parent_tags & {"th", "td"}:
+            return text.replace("|", r"\|")
+        return text
 
     def escape(self, text: str, parent_tags: set[str]) -> str:
         text = _literal(text.replace("\xa0", " "))

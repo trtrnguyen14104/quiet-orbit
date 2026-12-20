@@ -3,6 +3,7 @@ import sqlite3
 import subprocess
 import sys
 from datetime import datetime, timedelta
+from itertools import count
 from pathlib import Path
 from unittest.mock import Mock
 from uuid import UUID
@@ -37,9 +38,10 @@ def job(tmp_path, monkeypatch):
     sdk = Mock()
     stores = sdk.file_search_stores
     stores.get.return_value = types.FileSearchStore(name=STORE)
+    document_ids = count(1)
 
     def upload(**kwargs):
-        index = stores.upload_to_file_search_store.call_count
+        index = next(document_ids)
         return types.UploadToFileSearchStoreOperation(
             name=f"operations/op{index}", done=True,
             response=types.UploadToFileSearchStoreResponse(
@@ -84,6 +86,27 @@ def test_real_entry_point_with_offline_clients(job, tmp_path, capsys):
     assert same["chunks_embedded"] == same["chunks_estimated"] == 0
     assert same["chunk_count_method"] == "exact" and not same["warnings"]
     assert stores.upload_to_file_search_store.call_count == 30
+    stores.documents.delete.assert_not_called()
+
+    rows = page["articles"]
+    for row in rows[:3]:
+        row["body"] = "<p>" + "changed " * 401 + "</p>"
+    rows[3]["updated_at"] = "2026-02-01T00:00:00Z"
+    for i in (31, 32):
+        rows.append(dict(rows[3], id=i, html_url=f"https://support.optisigns.com/hc/en-us/articles/{i}"))
+    stores.reset_mock()
+    assert main.main([]) == 0
+    delta = report(tmp_path)
+    assert (delta["added"], delta["updated"], delta["skipped"], delta["failed"]) == (2, 3, 27, 0)
+    assert delta["files_uploaded"] == delta["files_indexed"] == 5
+    assert delta["chunks_estimated"] == 8 and delta["chunks_embedded"] is None
+    uploads = stores.upload_to_file_search_store.call_args_list
+    assert [c.kwargs["config"].display_name for c in uploads] == [
+        "1.md", "2.md", "3.md", "31.md", "32.md",
+    ]
+    assert [c.kwargs["name"] for c in stores.documents.delete.call_args_list] == [
+        f"{STORE}/documents/d{i}" for i in (1, 2, 3)
+    ]
 
 
 @pytest.mark.parametrize("variable", ["API_KEY", "FILE_SEARCH_STORE_NAME"])
@@ -117,6 +140,18 @@ def test_source_and_article_errors(job, tmp_path, case):
         assert data["fetched_unique"] == data["added"] + data["failed"]
 
 
+def test_oversized_source_id_does_not_interrupt_sync(job, tmp_path):
+    rows = job[0]["articles"]
+    invalid_id = 2**63
+    rows.insert(0, dict(rows[0], id=invalid_id,
+                        html_url=f"https://support.optisigns.com/hc/en-us/articles/{invalid_id}"))
+    assert main.main([]) != 0
+    data = report(tmp_path)
+    assert data["source_complete"] and data["added"] == data["files_indexed"] == 30
+    assert "without an ID" in str(data["errors"])
+    assert not (tmp_path / "articles" / f"{invalid_id}.md").exists()
+
+
 def test_resolved_invalid_duplicate_is_only_a_warning(job, tmp_path):
     job[0]["articles"].insert(0, {"id": 1})
     assert main.main([]) == 0
@@ -135,7 +170,7 @@ def test_below_minimum_preserves_unresolved_article_diagnostics(job, tmp_path):
 
 
 @pytest.mark.parametrize("stage", ["verify", "upload", "poll", "cleanup"])
-def test_safe_errors_and_exit_codes(job, tmp_path, capsys, stage):
+def test_safe_errors_and_exit_codes(job, tmp_path, capsys, caplog, stage):
     page, _, stores = job
     denied = errors.APIError(403, {"error": {"message": PRIVATE}}, httpx.Response(403))
     if stage == "verify":
@@ -171,7 +206,8 @@ def test_safe_errors_and_exit_codes(job, tmp_path, capsys, stage):
                 name=name, state="STATE_ACTIVE")
             assert main.main([]) != 0
             assert report(tmp_path)["failed"] == 0
-    output = capsys.readouterr().out + json.dumps(data)
+    captured = capsys.readouterr()
+    output = captured.out + captured.err + caplog.text + json.dumps(data)
     for forbidden in (SECRET, "Authorization", "private.example", "Private article text"):
         assert forbidden not in output
 
@@ -253,4 +289,4 @@ import main
         [sys.executable, "-B", "-c", script, str(Path(__file__).resolve().parents[1])],
         cwd=tmp_path, capture_output=True, check=True,
     )
-    assert not result.stdout and not list(tmp_path.iterdir())
+    assert not result.stdout and not result.stderr and not list(tmp_path.iterdir())

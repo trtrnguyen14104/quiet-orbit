@@ -188,6 +188,7 @@ def test_uncertain_upload_is_never_replayed(batch, tmp_path, failure):
     assert result.added == result.files_indexed == result.failed == 1
     assert result.files_uploaded == (2 if failure == "uncertain-document" else 1)
     assert result.status == "incomplete" and result.chunks_embedded is None
+    assert result.chunk_count_method == "unavailable" and result.chunks_estimated == 3
     with sqlite3.connect(tmp_path / "sync.sqlite3") as db:
         row = db.execute("SELECT operation_name, remote_document_name FROM upload_recovery").fetchone()
     db.close()

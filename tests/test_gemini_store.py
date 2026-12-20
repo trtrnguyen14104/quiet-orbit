@@ -18,7 +18,7 @@ from src.models import Document, IndexResult
 from src.providers import gemini_store
 from src.providers.base import VectorStore
 from src.providers.gemini_store import (
-    GeminiStoreError, GeminiVectorStore, UploadProgress, _estimate_chunks, create_store,
+    GeminiStoreError, GeminiVectorStore, UploadProgress, create_store, estimate_chunks,
 )
 
 
@@ -90,15 +90,15 @@ def store(client, delays, progress):
     (1340, 4), (1450, 4), (1451, 5), (350_050, 1000),
 ])
 def test_estimate_chunks_at_window_boundaries(words, expected):
-    assert _estimate_chunks("word " * words) == expected
+    assert estimate_chunks("word " * words) == expected
 
 
 @pytest.mark.parametrize("separator", ["   ", "\n", "\t", " \t\r\n\u2003"])
 def test_estimate_chunks_unicode_and_whitespace(separator):
-    assert _estimate_chunks(separator) == 0
+    assert estimate_chunks(separator) == 0
     text = separator.join(["Tiếng", "日本語"] * 200)
-    assert _estimate_chunks(text) == 1
-    assert _estimate_chunks(text + separator + "Việt") == 2
+    assert estimate_chunks(text) == 1
+    assert estimate_chunks(text + separator + "Việt") == 2
 
 
 def test_estimate_chunks_uses_entire_uploaded_markdown(store, client, document):
@@ -110,7 +110,7 @@ def test_estimate_chunks_uses_entire_uploaded_markdown(store, client, document):
 
     result = store.upload_and_wait(article)
     assert result == IndexResult(NAME, chunks_estimated=3)
-    assert _estimate_chunks(text) == result.chunks_estimated
+    assert estimate_chunks(text) == result.chunks_estimated
     upload = client.file_search_stores.upload_to_file_search_store
     upload.assert_called_once()
     assert upload.call_args.kwargs["file"].read() == article.path.read_bytes() == data
@@ -124,12 +124,14 @@ def test_estimate_and_upload_share_window_settings(monkeypatch, store, client, d
     config = client.file_search_stores.upload_to_file_search_store.call_args.kwargs["config"]
     window = config.chunking_config.white_space_config
     assert (window.max_tokens_per_chunk, window.max_overlap_tokens) == (5, 2)
+    strategy = gemini_store.chunking_strategy()
+    assert (strategy["max_tokens_per_chunk"], strategy["max_overlap_tokens"]) == (5, 2)
 
 
 def test_estimate_chunks_rejects_zero_stride(monkeypatch):
     monkeypatch.setattr(gemini_store, "_MAX_OVERLAP_TOKENS", gemini_store._MAX_TOKENS_PER_CHUNK)
     with pytest.raises(ValueError, match="overlap"):
-        _estimate_chunks("word " * 401)
+        estimate_chunks("word " * 401)
 
 
 def test_import_and_construction_are_offline_and_independent():

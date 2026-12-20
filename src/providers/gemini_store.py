@@ -50,9 +50,6 @@ def estimate_chunks(text: str) -> int:
     return 1 + (remaining + stride - 1) // stride
 
 
-_estimate_chunks = estimate_chunks  # Compatibility with the original estimator.
-
-
 class GeminiStoreError(VectorStoreError):
     """Sanitized failure. An uncertain upload requires remote reconciliation.
 

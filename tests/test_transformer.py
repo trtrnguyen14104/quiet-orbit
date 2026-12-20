@@ -86,6 +86,20 @@ def test_code_fences_and_whitespace(tmp_path):
     )
 
 
+def test_inline_code_does_not_split_table_cells(tmp_path):
+    html = """<p>Run <code>cat file | sort</code>.</p>
+    <table><tr><th>Command</th><th>Result</th></tr>
+    <tr><td><code>cat file | sort</code></td><td>A &amp; B</td></tr></table>"""
+    md = convert(tmp_path, html)
+    assert "Run `cat file | sort`." in md
+    assert r"| `cat file \| sort` | A & B |" in md
+
+
+def test_unclosed_editor_tags_keep_instructions_and_citation(tmp_path):
+    html = '<h2>Install</h2><p>Open <strong>Apps</p><p>See <a href="../help">Help'
+    assert convert(tmp_path, html) == HEADER + "## Install\n\nOpen **Apps**\n\nSee [Help](../help)\n"
+
+
 def test_pre_in_list_and_layout_table(tmp_path):
     html = """<table><tr><td colspan="2"><h3>Check</h3></td></tr>
     <tr><td><ul><li>Run<pre><code class="language-auto">  test

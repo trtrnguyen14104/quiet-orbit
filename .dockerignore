@@ -1,3 +1,9 @@
+# Only runtime inputs belong in the build context.
+**
+!requirements.txt
+!main.py
+!src/**/*.py
+
 .git/
 .gitignore
 
@@ -33,3 +39,14 @@ data/
 artifacts/
 **/*.sqlite*
 **/*.log
+**/.git/
+**/.context/
+**/.venv/
+**/.vscode/
+**/.idea/
+**/tests/
+**/fixtures/
+**/data/
+**/artifacts/
+**/*.db*
+**/last-run.json
