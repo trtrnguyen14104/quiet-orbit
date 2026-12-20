@@ -14,17 +14,16 @@ from src.models import Article
 ORIGIN = "https://support.optisigns.com"
 API = f"{ORIGIN}/api/v2/help_center/en-us/articles"
 NEXT = f"{API}.json?page%5Bafter%5D=abc&page%5Bsize%5D=35"
-YOUTUBE = 360051014713
 
 
-def record(article_id=YOUTUBE, locale="en-us", **changes):
+def record(article_id, **changes):
     return {
         "id": article_id,
         "title": "  Ví dụ 日本語  ",
         "body": ' \n<p>Tiếng Việt &amp; 日本語</p>\n<img src="https://example.org/a"> ',
-        "locale": locale,
+        "locale": "en-us",
         "draft": False,
-        "html_url": f"{ORIGIN}/hc/{locale}/articles/{article_id}-Example",
+        "html_url": f"{ORIGIN}/hc/en-us/articles/{article_id}-Example",
         "url": f"{API}/{article_id}.json",
         "updated_at": "2025-01-01T01:30:00.123+07:00",
         **changes,
@@ -32,7 +31,7 @@ def record(article_id=YOUTUBE, locale="en-us", **changes):
 
 
 def collection(count=30):
-    return [record(), *(record(i) for i in range(1, count))]
+    return [record(i) for i in range(1, count + 1)]
 
 
 def page(rows, next_url=None):
@@ -65,14 +64,14 @@ def offline():
         assert not replies
 
 
-def test_single_page_preserves_original_fields_and_includes_youtube(offline):
+def test_single_page_preserves_original_fields_without_extra_requests(offline):
     loader, replies, requests, waits = offline
     rows = collection()
     replies.append(page(rows))
     articles = loader.fetch_articles()
     assert len(articles) == 30
     assert articles[0] == Article(
-        id=YOUTUBE, title=rows[0]["title"], body_html=rows[0]["body"],
+        id=1, title=rows[0]["title"], body_html=rows[0]["body"],
         source_url=rows[0]["html_url"],
         updated_at=datetime(2024, 12, 31, 18, 30, 0, 123000, tzinfo=UTC),
     )
@@ -87,9 +86,9 @@ def test_cursor_pagination_retries_same_link_and_keeps_newest_in_place(offline):
     loader, replies, requests, waits = offline
     fixture = Path(__file__).parent / "fixtures/zendesk/synthetic_pages.json"
     first, second = json.loads(fixture.read_text(encoding="utf-8"))
-    first["articles"].extend([record(), *(record(i) for i in range(3, 31))])
+    first["articles"].extend(record(i) for i in range(3, 32))
     second["articles"].extend([
-        record(31), record(1, updated_at="2025-01-02T01:00:00+01:00"),
+        record(32), record(1, updated_at="2025-01-02T01:00:00+01:00"),
         record(1), record(1, body="", updated_at="2026-01-01T00:00:00Z"),
     ])
     replies.extend([
@@ -98,7 +97,7 @@ def test_cursor_pagination_retries_same_link_and_keeps_newest_in_place(offline):
         httpx.Response(200, json=second),
     ])
     articles = loader.fetch_articles()
-    assert [a.id for a in articles] == [1, YOUTUBE, *range(3, 32)]
+    assert [a.id for a in articles] == [1, *range(3, 33)]
     assert articles[0].title == "Second version"
     assert [issue.article_id for issue in loader.invalid_articles] == [2, 1]
     assert loader.unresolved_article_ids == {2}
@@ -289,37 +288,6 @@ def test_rejects_unexpected_content_without_leaking_body(offline, media_type, bo
     assert body not in str(error.value)
 
 
-@pytest.mark.parametrize("missing", [
-    [], [record(body="")], [record(draft=True)], [record(body="<p>&nbsp;</p>")],
-])
-def test_youtube_recovery_precedes_minimum_validation(offline, missing):
-    loader, replies, requests, _ = offline
-    replies.extend([
-        page(collection()[1:] + missing, NEXT), page([]),
-        httpx.Response(200, json={"article": record()}),
-    ])
-    articles = loader.fetch_articles()
-    assert [a.id for a in articles] == [*range(1, 30), YOUTUBE]
-    assert str(requests[2].url) == f"{API}/{YOUTUBE}.json"
-    assert len(loader.invalid_articles) == len(missing)
-    assert not loader.unresolved_article_ids
-
-
-@pytest.mark.parametrize("response", [
-    httpx.Response(404), httpx.Response(200, json={}),
-    httpx.Response(200, json={"article": record(42)}),
-    httpx.Response(200, json={"article": record(body="")}),
-    httpx.Response(200, json={"article": record(body="<div><br></div>")}),
-    httpx.Response(200, json={"article": record(html_url=record(42)["html_url"])}),
-    httpx.Response(200, json={"article": record(locale="fr-ca")}),
-])
-def test_required_article_failure_even_with_enough_other_articles(offline, response):
-    loader, replies, _, _ = offline
-    replies.extend([page(collection(31)[1:]), response])
-    with pytest.raises(ZendeskError, match=f"Required YouTube article {YOUTUBE}"):
-        loader.fetch_articles()
-
-
 def test_invalid_and_duplicate_rows_do_not_inflate_minimum(offline):
     loader, replies, _, _ = offline
     replies.append(page([*collection(29), record(1), record(32, body=""), None]))
@@ -328,22 +296,19 @@ def test_invalid_and_duplicate_rows_do_not_inflate_minimum(offline):
     assert [item.article_id for item in loader.invalid_articles] == [32, None]
 
 
-def test_internal_client_closed_on_failure_and_locale_used_for_recovery(monkeypatch):
+def test_internal_client_closed_on_failure_and_locale_normalized(monkeypatch):
     calls = []
 
     def respond(request):
         calls.append(request.url.path)
-        return page([]) if len(calls) == 1 else httpx.Response(404)
+        return httpx.Response(404)
 
     client = httpx.Client(transport=httpx.MockTransport(respond))
     monkeypatch.setattr(httpx, "Client", lambda: client)
     with pytest.raises(ZendeskError, match="404"):
         ZendeskLoader("fr-CA").fetch_articles()
     assert client.is_closed
-    assert calls == [
-        "/api/v2/help_center/fr-ca/articles.json",
-        f"/api/v2/help_center/fr-ca/articles/{YOUTUBE}.json",
-    ]
+    assert calls == ["/api/v2/help_center/fr-ca/articles.json"]
 
 
 def test_import_and_construction_do_not_access_network():

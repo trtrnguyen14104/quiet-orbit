@@ -14,7 +14,6 @@ from src.models import Article
 
 
 _ORIGIN = "https://support.optisigns.com"
-_YOUTUBE_ID = 360051014713
 _MIN_ARTICLES = 30
 _MAX_ATTEMPTS = 3
 _RETRY_BUDGET = 60
@@ -144,7 +143,7 @@ class ZendeskLoader:
 
     @property
     def invalid_articles(self) -> tuple[InvalidArticle, ...]:
-        """All rejected list rows, including duplicates and recovered articles."""
+        """All rejected list rows, including rows with a valid duplicate."""
         return tuple(self._invalid)
 
     @property
@@ -154,14 +153,14 @@ class ZendeskLoader:
 
     @property
     def unresolved_article_ids(self) -> frozenset[int]:
-        """Unique rejected IDs still missing after pagination and YouTube recovery."""
+        """Unique rejected IDs still missing after pagination and deduplication."""
         return self._unresolved
 
     def fetch_articles(self) -> list[Article]:
         """Return unique valid articles with their original HTML.
 
-        Raise ZendeskError if pagination is incomplete, the required YouTube
-        article is unavailable, or fewer than 30 valid articles remain.
+        Raise ZendeskError if pagination is incomplete or fewer than
+        30 valid articles remain.
         """
         self._invalid.clear()
         self._unresolved = frozenset()
@@ -169,8 +168,6 @@ class ZendeskLoader:
         session = nullcontext(self._client) if self._client is not None else httpx.Client()
         with session as client:
             articles = self._collect(client)
-            if _YOUTUBE_ID not in articles:
-                articles[_YOUTUBE_ID] = self._fetch_youtube(client)
         self._unresolved = frozenset(
             issue.article_id for issue in self._invalid
             if issue.article_id is not None and issue.article_id not in articles
@@ -223,18 +220,6 @@ class ZendeskLoader:
             raise ZendeskError(f"{context}: pagination loop")
         seen.add(cursors[0])
         return url
-
-    def _fetch_youtube(self, client: httpx.Client) -> Article:
-        context = f"Required YouTube article {_YOUTUBE_ID}"
-        url = httpx.URL(f"{self._endpoint}/{_YOUTUBE_ID}.json")
-        data = self._get_json(client, url, context)
-        try:
-            article = _parse_article(data.get("article"), self._locale)
-        except ValueError as exc:
-            raise ZendeskError(f"{context}: {exc}") from None
-        if article.id != _YOUTUBE_ID:
-            raise ZendeskError(f"{context}: unexpected id")
-        return article
 
     def _get_json(self, client: httpx.Client, url: httpx.URL, context: str) -> dict:
         for attempt in range(1, _MAX_ATTEMPTS + 1):
