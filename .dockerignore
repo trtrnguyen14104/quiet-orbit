@@ -1,0 +1,11 @@
+.env
+.env.*
+!.env.sample
+data/
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.sqlite*
+.git/
+artifacts/
