@@ -28,6 +28,14 @@ class ZendeskError(RuntimeError):
     """Raised when retrieval is incomplete or the collection fails a requirement."""
 
 
+class InsufficientArticles(ZendeskError):
+    """Pagination completed below the minimum valid collection size."""
+
+    def __init__(self, count: int) -> None:
+        self.count = count
+        super().__init__(f"Expected at least {_MIN_ARTICLES} unique valid articles, got {count}")
+
+
 class InvalidArticle(NamedTuple):
     article_id: int | None
     reason: str
@@ -117,9 +125,7 @@ def _decode(response: httpx.Response, context: str) -> dict:
 
 def _require_minimum(count: int) -> None:
     if count < _MIN_ARTICLES:
-        raise ZendeskError(
-            f"Expected at least {_MIN_ARTICLES} unique valid articles, got {count}"
-        )
+        raise InsufficientArticles(count)
 
 
 class ZendeskLoader:

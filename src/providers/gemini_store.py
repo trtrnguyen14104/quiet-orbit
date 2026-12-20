@@ -7,7 +7,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Self, TypeGuard
@@ -17,6 +17,7 @@ from google import genai
 from google.genai import errors, types
 
 from src.models import Document, IndexResult
+from src.providers.base import UploadProgress, VectorStoreError
 
 
 _ID = r"[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?"
@@ -25,7 +26,16 @@ _MAX_TOKENS_PER_CHUNK = 400
 _MAX_OVERLAP_TOKENS = 50
 
 
-def _estimate_chunks(text: str) -> int:
+def chunking_strategy() -> dict[str, str | int]:
+    return {
+        "type": "white_space",
+        "max_tokens_per_chunk": _MAX_TOKENS_PER_CHUNK,
+        "max_overlap_tokens": _MAX_OVERLAP_TOKENS,
+        "estimation_method": "sliding_window",
+    }
+
+
+def estimate_chunks(text: str) -> int:
     """Assume maximum overlap. Word boundaries can vary by language and provider."""
     words = len(text.split())
     if words == 0:
@@ -40,28 +50,18 @@ def _estimate_chunks(text: str) -> int:
     return 1 + (remaining + stride - 1) // stride
 
 
-@dataclass(frozen=True)
-class UploadProgress:
-    """Identifiers for reconciliation before considering another upload."""
-
-    store_id: str
-    article_id: int
-    content_hash: str
-    operation_name: str | None = None
-    remote_document_name: str | None = None
+_estimate_chunks = estimate_chunks  # Compatibility with the original estimator.
 
 
-class GeminiStoreError(RuntimeError):
+class GeminiStoreError(VectorStoreError):
     """Sanitized failure. An uncertain upload requires remote reconciliation.
 
     A false flag does not authorize a retry. A failed document can still exist.
     """
 
-    progress: UploadProgress | None = None
     status_code: int | None = None
     transient = False
     retry_after: float | None = None
-    upload_uncertain = False
 
 
 class _IndexingFailed(GeminiStoreError):
@@ -124,6 +124,10 @@ def _call[T](action: str, request: Callable[..., T], **kwargs: object) -> T:
             reason = "authentication failed"
         failure = GeminiStoreError(f"{action}: {reason} (HTTP {code})")
         failure.status_code = code
+        failure.global_failure = (
+            code in (401, 403, 429) or reason == "authentication failed"
+            or (code == 404 and action == "Submit upload")
+        )
         failure.transient = code in (408, 429) or 500 <= code < 600
         failure.retry_after = _retry_after(exc.response)
     except (httpx.TransportError, TimeoutError, ConnectionError):
@@ -293,7 +297,7 @@ class GeminiVectorStore:
                 types.CustomMetadata(key="content_hash", string_value=document.content_hash),
             ],
         )
-        chunks_estimated = _estimate_chunks(document.markdown)
+        chunks_estimated = estimate_chunks(document.markdown)
         submitted = False
         try:
             with _private_upload():
@@ -348,7 +352,9 @@ class GeminiVectorStore:
                 }.get(code, "provider error")
                 if isinstance(message, str) and "mime" in message.lower():
                     reason = "unsupported MIME type"
-                raise _IndexingFailed(f"Gemini indexing operation failed: {reason}")
+                failure = _IndexingFailed(f"Gemini indexing operation failed: {reason}")
+                failure.global_failure = code in (7, 8, 16)
+                raise failure
             if operation.done:
                 break
             if not original_name:

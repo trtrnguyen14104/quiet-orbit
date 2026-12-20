@@ -54,6 +54,7 @@ class SyncRecord:
     remote_document_name: str
     source_url: str
     synced_at: datetime
+    indexing_signature: str = ""
 
     def __post_init__(self) -> None:
         _require_utc(self.synced_at)
@@ -91,6 +92,7 @@ class RunSummary:
     source_complete: bool = False
     errors: list[str] = field(default_factory=list)
     chunks_estimated: int | None = None
+    warnings: list[str] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         _require_utc(self.started_at)
