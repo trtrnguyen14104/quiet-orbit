@@ -1,0 +1,31 @@
+[
+  {
+    "articles": [
+      {
+        "id": 1,
+        "title": "First version",
+        "body": "<p>Original</p>",
+        "html_url": "https://support.optisigns.com/hc/en-us/articles/1-Example",
+        "updated_at": "2025-01-01T00:00:00Z"
+      }
+    ],
+    "meta": {"has_more": true},
+    "links": {
+      "next": "https://support.optisigns.com/api/v2/help_center/en-us/articles?page%5Bafter%5D=a%2Bb%3D&sort_by=position"
+    }
+  },
+  {
+    "articles": [
+      {
+        "id": 1,
+        "title": "Second version",
+        "body": "<p>Updated</p>",
+        "html_url": "https://support.optisigns.com/hc/en-us/articles/1-Example",
+        "updated_at": "2025-01-02T00:00:00Z"
+      },
+      {"id": 2, "title": "Missing fields"}
+    ],
+    "meta": {"has_more": false},
+    "links": {"next": null}
+  }
+]
