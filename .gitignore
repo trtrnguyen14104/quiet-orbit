@@ -1,13 +1,10 @@
-# AI coding agents
 /AGENTS.md
 /CLAUDE.md
 /GEMINI.md
 /.windsurf/
 
-# Internal project documentation
 /.context/
 
-# Credentials
 .aws/
 *.pem
 *.key
@@ -15,17 +12,14 @@ credentials*.json
 service-account*.json
 *.env
 
-# Environment variables
 .env
 .env.*
 !.env.sample
 
-# Runtime data
 /data/
 *.sqlite*
 *.log
 
-# Python
 __pycache__/
 *.py[cod]
 .venv/

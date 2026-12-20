@@ -1,15 +1,12 @@
-# Version control
 .git/
 .gitignore
 
-# AI coding agents
 AGENTS.md
 CLAUDE.md
 GEMINI.md
 .windsurf/
 .context/
 
-# Secrets
 .env
 .env.*
 .aws/
@@ -24,7 +21,6 @@ GEMINI.md
 **/credentials*.json
 **/service-account*.json
 
-# Local development
 .venv/
 __pycache__/
 .pytest_cache/
@@ -33,7 +29,6 @@ __pycache__/
 **/.pytest_cache/
 **/*.py[cod]
 
-# Runtime data and artifacts
 data/
 artifacts/
 **/*.sqlite*
