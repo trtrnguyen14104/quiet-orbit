@@ -270,6 +270,27 @@ class GeminiVectorStore:
         if not isinstance(store, types.FileSearchStore) or store.name != self.store_id:
             raise GeminiStoreError("Get store: unexpected resource name")
 
+    def verify_documents(self, active: set[str], pending: set[str]) -> None:
+        """Check identities across all pages. Counts alone cannot detect swapped documents."""
+        missing = active.copy()
+        try:
+            documents = self._client.file_search_stores.documents.list(
+                parent=self.store_id, config=types.ListDocumentsConfig(page_size=20),
+            )
+            for doc in documents:
+                if not self._valid_document(doc.name):
+                    raise GeminiStoreError("Unexpected remote identity")
+                if doc.name in active:
+                    if doc.state != types.DocumentState.STATE_ACTIVE:
+                        raise GeminiStoreError("Inactive document")
+                    missing.discard(doc.name)
+                elif doc.name not in pending:
+                    raise GeminiStoreError("Untracked document")
+        except Exception:
+            raise GeminiStoreError("Cannot reconcile store with database") from None
+        if missing:
+            raise GeminiStoreError("Missing active documents")
+
     def _valid_document(self, name: str | None) -> TypeGuard[str]:
         pattern = f"{self.store_id}/documents/{_ID}"
         return isinstance(name, str) and bool(re.fullmatch(pattern, name))

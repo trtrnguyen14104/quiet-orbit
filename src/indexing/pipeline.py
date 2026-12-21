@@ -1,4 +1,3 @@
-import sqlite3
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -10,7 +9,7 @@ from src.ingestion.loader import InsufficientArticles, ZendeskLoader
 from src.ingestion.transformer import MarkdownTransformer
 from src.models import Article, Document, IndexResult, RunSummary, SyncRecord
 from src.providers.base import UploadProgress, VectorStore, VectorStoreError, check_document
-from src.storage.sqlite import SQLiteStateRepository
+from src.storage.base import STATE_ERRORS, StateRepository
 
 
 def _fetch(loader: ZendeskLoader, summary: RunSummary) -> list[Article]:
@@ -83,7 +82,7 @@ def _count_indexed(summary: RunSummary, result: IndexResult) -> None:
 class SyncPipeline:
     def __init__(
         self, loader: ZendeskLoader, transformer: MarkdownTransformer, detector: ChangeDetector,
-        repository: SQLiteStateRepository, vector_store: VectorStore,
+        repository: StateRepository, vector_store: VectorStore,
     ) -> None:
         self.loader = loader
         self.transformer = transformer
@@ -91,20 +90,20 @@ class SyncPipeline:
         self.repository = repository
         self.store = vector_store
 
-    def run(self) -> RunSummary:
+    def run(self, *, reconcile: Callable[[], None] | None = None) -> RunSummary:
         start = monotonic()
         summary = RunSummary(str(uuid4()), datetime.now(UTC))
         store_id = self.store.store_id
         try:
-            self._sync(summary)
-        except (sqlite3.Error, OverflowError, ValueError):
-            summary.errors.append("State failure. Check sync.sqlite3 and upload_recovery")
+            self._sync(summary, reconcile)
+        except (*STATE_ERRORS, OverflowError, ValueError):
+            summary.errors.append("State failure. Check database and upload_recovery")
         try:
             summary.pending_cleanup = len(self.repository.pending_cleanup(store_id))
             blocked = self.repository.unresolved_uploads(store_id)
             if blocked:
                 summary.errors.append(
-                    f"{len(blocked)} unresolved upload(s). Inspect upload_recovery in sync.sqlite3 "
+                    f"{len(blocked)} unresolved upload(s). Inspect upload_recovery in the database "
                     "and reconcile with the store before retrying."
                 )
             if blocked and self.repository.has_uncertain_uploads(store_id):
@@ -112,20 +111,29 @@ class SyncPipeline:
                 summary.chunk_count_method = "unavailable"
                 if not summary.files_indexed:
                     summary.chunks_estimated = None
-        except sqlite3.Error:
+        except STATE_ERRORS:
             summary.errors.append("Could not read pending cleanup or upload state")
         if summary.chunks_embedded is None:
             summary.warnings.append("Exact embedded chunk count unavailable")
         _finish(summary, start)
         return summary
 
-    def _sync(self, summary: RunSummary) -> None:
+    def _sync(self, summary: RunSummary, reconcile: Callable[[], None] | None) -> None:
+        if reconcile and self.repository.unresolved_uploads(self.store.store_id):
+            # The final summary reports unresolved intents, including missing source IDs.
+            return
         verify = getattr(self.store, "verify_store", None)
         if verify:
             try:
                 verify()
             except Exception:
                 summary.errors.append("Store verification failed. Check credentials and store access")
+                return
+        if reconcile:
+            try:
+                reconcile()
+            except VectorStoreError:
+                summary.errors.append("Reconcile Gemini documents with database state before syncing")
                 return
         articles = _fetch(self.loader, summary)
         if not summary.source_complete:
@@ -159,7 +167,7 @@ class SyncPipeline:
                     summary.errors.append("Store access or quota failure. Stopped early")
                     return
                 continue
-            except (sqlite3.Error, ValueError):
+            except (*STATE_ERRORS, ValueError):
                 summary.failed += 1
                 summary.errors.append(f"Article {article_id}: failed to persist upload state")
                 raise
@@ -225,7 +233,7 @@ class SyncPipeline:
                 summary.errors.append("Refused cleanup of a protected document")
                 return True
             self.store.delete_document(name)
-        except sqlite3.Error:
+        except STATE_ERRORS:
             raise
         except Exception as exc:
             summary.errors.append("Document cleanup failed. Retained for the next run")
@@ -242,7 +250,7 @@ class Prediction(RunSummary):
 
 def predict(
     loader: ZendeskLoader, transformer: MarkdownTransformer, detector: ChangeDetector,
-    repository: SQLiteStateRepository | None, store_id: str, estimate: Callable[[str], int],
+    repository: StateRepository | None, store_id: str, estimate: Callable[[str], int],
 ) -> Prediction:
     """Transform locally. No vector store or write operations are needed."""
     start = monotonic()

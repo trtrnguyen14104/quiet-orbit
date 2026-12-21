@@ -8,14 +8,20 @@ from src.indexing.pipeline import Prediction
 from src.models import RunSummary
 
 
-def write_report(path: Path, summary: RunSummary, strategy: dict[str, str | int]) -> None:
+def report_payload(summary: RunSummary, strategy: dict[str, str | int]) -> dict:
     payload = asdict(summary)
     payload["chunking_strategy"] = strategy
+    payload["started_at"] = summary.started_at.isoformat()
+    payload["finished_at"] = summary.finished_at.isoformat() if summary.finished_at else None
+    return payload
+
+
+def write_report(path: Path, payload: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with NamedTemporaryFile(
         mode="w", encoding="utf-8", dir=path.parent, delete_on_close=False
     ) as temp:
-        json.dump(payload, temp, default=lambda dt: dt.isoformat(), indent=2)
+        json.dump(payload, temp, indent=2)
         temp.write("\n")
         temp.flush()
         os.fsync(temp.fileno())
@@ -26,9 +32,11 @@ def write_report(path: Path, summary: RunSummary, strategy: dict[str, str | int]
 def log_summary(summary: RunSummary) -> None:
     preview = isinstance(summary, Prediction)
     label = "Dry-run prediction" if preview else "Synchronization"
+    if not preview:
+        print(f"[INFO] Run ID: {summary.run_id}")
     print(f"[INFO] Source articles fetched (unique IDs): {summary.fetched_unique}")
     if isinstance(summary, Prediction) and not summary.comparison_available:
-        print("[INFO] Comparison unavailable without a target store and existing sync.sqlite3")
+        print("[INFO] Comparison unavailable without a target store and existing state")
     else:
         prefix = "Predicted " if preview else ""
         for key in ("added", "updated", "skipped"):

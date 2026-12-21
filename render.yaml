@@ -1,0 +1,23 @@
+# yaml-language-server: $schema=https://render.com/schema/render.yaml.json
+services:
+  - type: cron
+    name: quiet-orbit-sync
+    runtime: docker
+    branch: main
+    autoDeployTrigger: "off"
+    region: singapore
+    plan: 0.5c-512mb
+    schedule: "15 2 * * *"
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    envVars:
+      - key: API_KEY
+        sync: false
+      - key: FILE_SEARCH_STORE_NAME
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: DATA_DIR
+        value: /data
+      - key: SOURCE_LOCALE
+        value: en-us
