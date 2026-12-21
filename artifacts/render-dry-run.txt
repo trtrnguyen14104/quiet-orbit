@@ -1,0 +1,26 @@
+==> Cron job run started
+[INFO] Starting dry-run prediction
+[INFO] Chunking: static, size=800, overlap=100
+[WARNING] PostgreSQL schema unavailable. No state comparison
+[INFO] Processing article 25 of 399
+[INFO] Processing article 50 of 399
+[INFO] Processing article 75 of 399
+[INFO] Processing article 100 of 399
+[INFO] Processing article 125 of 399
+[INFO] Processing article 150 of 399
+[INFO] Processing article 175 of 399
+[INFO] Processing article 200 of 399
+[INFO] Processing article 225 of 399
+[INFO] Processing article 250 of 399
+[INFO] Processing article 275 of 399
+[INFO] Processing article 300 of 399
+[INFO] Processing article 325 of 399
+[INFO] Processing article 350 of 399
+[INFO] Processing article 375 of 399
+[INFO] Source articles fetched (unique IDs): 399
+[INFO] Comparison unavailable without a target store and existing state
+[INFO] Failed: 0
+[INFO] Projected chunks (all transformed articles): 1094
+[INFO] Duration: 18.10s
+[INFO] Dry-run prediction: success
+==> Cron job run finished successfully
