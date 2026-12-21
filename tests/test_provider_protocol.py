@@ -14,11 +14,14 @@ class FakeVectorStore:
 
     @property
     def store_id(self) -> str:
-        return "fileSearchStores/test"
+        return "vs_test"
 
-    def upload_and_wait(self, document: Document) -> IndexResult:
+    def verify_documents(self, active, pending, recovering):
+        return 0
+
+    def upload_and_wait(self, document: Document, *, resume=None) -> IndexResult:
         self.uploads.append(document)
-        return IndexResult(f"{self.store_id}/documents/new")
+        return IndexResult(f"file-new")
 
     def delete_document(self, document_name: str) -> None:
         self.deletions.append(document_name)
@@ -58,8 +61,8 @@ def test_article_to_sync_record_with_structural_provider():
         source_url=document.source_url,
         synced_at=datetime(2026, 12, 20, tzinfo=UTC),
     )
-    assert (record.store_id, record.article_id) == ("fileSearchStores/test", article.id)
-    assert record.remote_document_name == "fileSearchStores/test/documents/new"
+    assert (record.store_id, record.article_id) == ("vs_test", article.id)
+    assert record.remote_document_name == "file-new"
     assert record.content_hash == "hash-v2"
     assert record.source_url == article.source_url
 
@@ -67,7 +70,7 @@ def test_article_to_sync_record_with_structural_provider():
 def test_delete_targets_only_the_requested_document():
     fake = FakeVectorStore()
     store: VectorStore = fake
-    old_name = f"{store.store_id}/documents/old"
+    old_name = "file-old"
     store.delete_document(old_name)
     assert fake.deletions == [old_name]
 

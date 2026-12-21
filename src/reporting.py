@@ -52,6 +52,7 @@ def log_summary(summary: RunSummary) -> None:
         print(f"[INFO] Estimated chunks: {estimate if estimate is not None else 'unavailable'}")
         if summary.chunks_embedded is not None:
             print(f"[INFO] Embedded chunks: {summary.chunks_embedded}")
+        print(f"[INFO] Unresolved uploads: {summary.unresolved_uploads}")
         print(f"[INFO] Pending cleanup: {summary.pending_cleanup}")
     for warning in summary.warnings:
         print(f"[WARNING] {warning}")

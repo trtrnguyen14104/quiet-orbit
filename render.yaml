@@ -7,13 +7,13 @@ services:
     autoDeployTrigger: "off"
     region: singapore
     plan: 0.5c-512mb
-    schedule: "15 2 * * *"
+    schedule: "15 14 * * *"
     dockerfilePath: ./Dockerfile
     dockerContext: .
     envVars:
-      - key: API_KEY
+      - key: OPENAI_API_KEY
         sync: false
-      - key: FILE_SEARCH_STORE_NAME
+      - key: VECTOR_STORE_ID
         sync: false
       - key: DATABASE_URL
         sync: false

@@ -9,13 +9,13 @@ from src.indexing.pipeline import SyncPipeline
 from src.ingestion.loader import InvalidArticle, ZendeskError
 from src.ingestion.transformer import MarkdownTransformer
 from src.models import Article, IndexResult
-from src.providers import gemini_store
+from src.indexing import chunking
 from src.providers.base import UploadProgress, VectorStoreError
-from src.providers.gemini_store import GeminiStoreError, chunking_strategy
+from src.indexing.chunking import chunking_strategy
 from src.storage.sqlite import SQLiteStateRepository
 
 
-STORE = "fileSearchStores/test"
+STORE = "vs_test"
 
 
 def article(i):
@@ -47,17 +47,21 @@ class Store:
         self.calls = []
         self.serial = 0
 
-    def upload_and_wait(self, doc):
+    def verify_documents(self, active, pending, recovering):
+        return 0
+
+    def upload_and_wait(self, doc, *, resume=None):
+        if resume:
+            raise VectorStoreError("Cannot verify remote state")
         self.serial += 1
-        name = f"{self.store_id}/documents/d{self.serial}"
+        name = f"file-d{self.serial}"
         self.calls.append(("upload", doc.article_id))
         if self.failure and doc.article_id == 1:
-            error = GeminiStoreError("Private response")
+            error = VectorStoreError("Private response")
             error.upload_uncertain = self.failure.startswith("uncertain")
-            if self.failure != "uncertain-no-id":
-                remote = name if self.failure in ("failed-document", "uncertain-document") else None
+            if self.failure in ("failed-document", "uncertain-document"):
                 error.progress = UploadProgress(self.store_id, doc.article_id, doc.content_hash,
-                                                "operations/id", remote)
+                                                "attaching", name)
             raise error
         self.calls.append(("active", name))
         method = "exact" if self.actual is not None else "unavailable"
@@ -101,7 +105,7 @@ def test_incremental_and_timestamp_only(batch, tmp_path, monkeypatch):
         activate(repo, record)
         with SQLiteStateRepository(tmp_path / "sync.sqlite3", read_only=True) as reader:
             assert reader.get(STORE, 1) == record
-            assert reader.pending_cleanup(STORE) == [STORE + "/documents/d1"]
+            assert reader.pending_cleanup(STORE) == ["file-d1"]
         store.calls.append(("commit", record.remote_document_name))
 
     source.edit()
@@ -110,9 +114,9 @@ def test_incremental_and_timestamp_only(batch, tmp_path, monkeypatch):
         delta = run()
     assert (delta.updated, delta.skipped, delta.files_indexed) == (1, 1, 1)
     assert (delta.chunks_embedded, delta.chunks_estimated) == (4, 3)
-    new = STORE + "/documents/d3"
+    new = "file-d3"
     assert store.calls == [("upload", 1), ("active", new), ("commit", new),
-                           ("delete", STORE + "/documents/d1")]
+                           ("delete", "file-d1")]
     source.rows.append(article(3))
     extra = run()
     assert (extra.added, extra.skipped, extra.files_uploaded) == (1, 2, 1)
@@ -123,7 +127,7 @@ def test_incremental_and_timestamp_only(batch, tmp_path, monkeypatch):
 def test_configuration_change(batch, monkeypatch):
     source, store, run = batch
     run()
-    monkeypatch.setattr(gemini_store, "_MAX_OVERLAP_TOKENS", 1)
+    monkeypatch.setattr(chunking, "OVERLAP", 1)
     changed = run()
     assert changed.updated == changed.files_uploaded == 2
     assert run().skipped == 2 and not store.calls
@@ -141,7 +145,7 @@ def test_transform_failure_continues_independent_articles(batch):
     assert run().skipped == 3 and not store.calls
 
 
-@pytest.mark.parametrize("failure, uploaded", [("failed-operation", 0), ("failed-document", 1)])
+@pytest.mark.parametrize("failure, uploaded", [("rejected-upload", 0), ("failed-document", 1)])
 def test_definitive_failure_keeps_previous_and_retries(batch, tmp_path, failure, uploaded):
     source, store, run = batch
     run()
@@ -152,12 +156,12 @@ def test_definitive_failure_keeps_previous_and_retries(batch, tmp_path, failure,
     assert failed.chunks_embedded == failed.chunks_estimated == failed.files_indexed == 0
     assert store.calls == [("upload", 1)]
     with SQLiteStateRepository(tmp_path / "sync.sqlite3") as state:
-        assert state.get(STORE, 1).remote_document_name == STORE + "/documents/d1"
+        assert state.get(STORE, 1).remote_document_name == "file-d1"
         assert not state.unresolved_uploads(STORE)
     store.failure = None
     retry = run()
     assert retry.updated == retry.files_uploaded == 1 and retry.status == "success"
-    assert store.calls[-1] == ("delete", STORE + "/documents/d1")
+    assert store.calls[-1] == ("delete", "file-d1")
 
 
 def test_cleanup_retry_after_restart_without_reupload_and_isolated_stores(batch, tmp_path):
@@ -169,18 +173,18 @@ def test_cleanup_retry_after_restart_without_reupload_and_isolated_stores(batch,
     assert result.status == "incomplete" and result.updated == result.pending_cleanup == 1
     assert result.failed == 0
     with SQLiteStateRepository(tmp_path / "sync.sqlite3") as state:
-        assert state.get(STORE, 1).remote_document_name == STORE + "/documents/d3"
-        assert state.pending_cleanup(STORE) == [STORE + "/documents/d1"]
-    store.store_id = "fileSearchStores/other"
+        assert state.get(STORE, 1).remote_document_name == "file-d3"
+        assert state.pending_cleanup(STORE) == ["file-d1"]
+    store.store_id = "vs_other"
     assert run().added == 2 and all(action != "delete" for action, _ in store.calls)
     store.store_id = STORE
     store.fail_delete = False
     retry = run()
     assert (retry.status, retry.skipped, retry.pending_cleanup) == ("success", 2, 0)
-    assert store.calls == [("delete", STORE + "/documents/d1")]
+    assert store.calls == [("delete", "file-d1")]
 
 
-@pytest.mark.parametrize("failure", ["uncertain-no-id", "uncertain-operation", "uncertain-document"])
+@pytest.mark.parametrize("failure", ["uncertain-no-id", "uncertain-document"])
 def test_uncertain_upload_is_never_replayed(batch, tmp_path, failure):
     source, store, run = batch
     store.failure = failure
@@ -192,8 +196,8 @@ def test_uncertain_upload_is_never_replayed(batch, tmp_path, failure):
     with sqlite3.connect(tmp_path / "sync.sqlite3") as db:
         row = db.execute("SELECT operation_name, remote_document_name FROM upload_recovery").fetchone()
     db.close()
-    assert row[0] == (None if failure == "uncertain-no-id" else "operations/id")
-    assert row[1] == (STORE + "/documents/d1" if failure == "uncertain-document" else None)
+    assert row[0] == (None if failure == "uncertain-no-id" else "attaching")
+    assert row[1] == ("file-d1" if failure == "uncertain-document" else None)
     source.edit()
     store.failure = None
     retry = run()
@@ -217,11 +221,11 @@ def test_activation_failure_preserves_remote_identity(batch, tmp_path):
     assert result.failed == result.files_uploaded == result.files_indexed == 1
     assert not result.updated and not result.pending_cleanup
     assert (result.chunks_estimated, result.chunks_embedded) == (3, 4)
-    assert store.calls == [("upload", 1), ("active", STORE + "/documents/d3")]
+    assert store.calls == [("upload", 1), ("active", "file-d3")]
     assert db.execute("SELECT remote_document_name FROM active WHERE article_id=1").fetchone() == (
-        STORE + "/documents/d1",)
+        "file-d1",)
     assert db.execute("SELECT remote_document_name FROM upload_recovery WHERE indexed_at IS NOT NULL"
-                      ).fetchone() == (STORE + "/documents/d3",)
+                      ).fetchone() == ("file-d3",)
     db.close()
     assert run().failed == 1 and not store.calls
 
@@ -317,7 +321,7 @@ def test_unsafe_cleanup_entries_survive_without_deleting_any_document(batch, tmp
     run()
     with sqlite3.connect(tmp_path / "sync.sqlite3") as db:
         db.executemany("INSERT INTO pending_cleanup VALUES (?, ?)", [
-            (STORE, STORE + "/documents/d1"), (STORE, "fileSearchStores/other/documents/old"),
+            (STORE, "file-d1"), (STORE, "vs_other/files/old"),
             (STORE, "files/shared"),
         ])
     db.close()

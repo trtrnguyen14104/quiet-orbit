@@ -8,15 +8,15 @@ from src.models import SyncRecord
 from src.storage.sqlite import SQLiteStateRepository
 
 
-STORE = "fileSearchStores/test"
-OLD = SyncRecord(STORE, 1, "hash", STORE + "/documents/old", "url", datetime.now(UTC), "v1")
-NEW = replace(OLD, content_hash="changed", remote_document_name=STORE + "/documents/new")
+STORE = "vs_test"
+OLD = SyncRecord(STORE, 1, "hash", "file-old", "url", datetime.now(UTC), "v1")
+NEW = replace(OLD, content_hash="changed", remote_document_name="file-new")
 
 
 def test_initialization_persistence_and_store_isolation(tmp_path):
     path = tmp_path / "nested" / "sync.sqlite3"
-    other = "fileSearchStores/other"
-    second = replace(OLD, store_id=other, remote_document_name=other + "/documents/old")
+    other = "vs_other"
+    second = replace(OLD, store_id=other, remote_document_name="file-old")
     with SQLiteStateRepository(path) as repo:
         assert repo.get(STORE, 1) is None
         repo.activate(OLD)
@@ -69,8 +69,8 @@ def test_reactivation_and_duplicate_cleanup_protection(tmp_path):
         assert not repo.can_delete(STORE, NEW.remote_document_name)
 
 
-@pytest.mark.parametrize("name", ["files/account", "fileSearchStores/test2/documents/old",
-                                  STORE + "/documents/..", STORE + "/documents/x/y"])
+@pytest.mark.parametrize("name", ["files/account", "vs_test2/files/old",
+                                  "file-..", "file-x/y"])
 def test_reject_foreign_or_unsafe_documents(tmp_path, name):
     with SQLiteStateRepository(tmp_path / "sync.sqlite3") as repo:
         with pytest.raises(ValueError):

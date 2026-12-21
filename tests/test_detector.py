@@ -6,7 +6,7 @@ import pytest
 from src.indexing.detector import ChangeDetector
 from src.ingestion.transformer import MarkdownTransformer
 from src.models import Article, SyncRecord
-from src.providers.gemini_store import chunking_strategy
+from src.indexing.chunking import chunking_strategy
 
 
 def test_only_final_markdown_and_index_settings_affect_change(tmp_path):
@@ -25,10 +25,11 @@ def test_only_final_markdown_and_index_settings_affect_change(tmp_path):
     assert detector.detect(doc, previous) == "skipped"
 
 
-@pytest.mark.parametrize("field", ["type", "max_tokens_per_chunk", "max_overlap_tokens"])
+@pytest.mark.parametrize("field", ["type", "max_chunk_size_tokens", "chunk_overlap_tokens"])
 def test_signature_is_stable_and_covers_index_settings(field):
     strategy = chunking_strategy()
     signature = ChangeDetector(strategy).indexing_signature
     assert signature == ChangeDetector(dict(reversed(strategy.items()))).indexing_signature
     assert signature == ChangeDetector(strategy | {"estimation_method": "new"}).indexing_signature
+    assert signature == ChangeDetector(strategy | {"estimation_encoding": "other"}).indexing_signature
     assert signature != ChangeDetector(strategy | {field: "changed"}).indexing_signature

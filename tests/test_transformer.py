@@ -302,10 +302,10 @@ from src.ingestion.transformer import MarkdownTransformer
 from src.models import Article
 article = Article(1, 'Test', '<p>Hello</p>', 'https://example.org', datetime.now(UTC))
 MarkdownTransformer(Path(sys.argv[1])).transform(article)
-assert not {'sqlite3', 'google.genai', 'src.config', 'src.ingestion.loader'} & sys.modules.keys()
+assert not {'sqlite3', 'openai', 'src.config', 'src.ingestion.loader'} & sys.modules.keys()
 """
     env = os.environ.copy()
-    for key in ("API_KEY", "FILE_SEARCH_STORE_NAME", "GOOGLE_API_KEY", "GEMINI_API_KEY"):
+    for key in ("OPENAI_API_KEY", "VECTOR_STORE_ID", "API_KEY"):
         env.pop(key, None)
     subprocess.run(
         [sys.executable, "-B", "-c", script, str(tmp_path)],

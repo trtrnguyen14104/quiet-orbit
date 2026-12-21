@@ -7,7 +7,8 @@ from src.indexing.detector import ChangeDetector
 from src.indexing.pipeline import SyncPipeline, predict
 from src.ingestion.loader import ZendeskLoader
 from src.ingestion.transformer import MarkdownTransformer
-from src.providers.gemini_store import GeminiVectorStore, chunking_strategy, estimate_chunks
+from src.indexing.chunking import chunking_strategy, estimate_chunks
+from src.providers.openai_store import OpenAIVectorStore
 from src.reporting import log_summary, report_payload, write_report
 from src.storage.base import StateError
 from src.storage.postgres import PostgresStateRepository
@@ -21,11 +22,11 @@ def main(argv: list[str] | None = None) -> int:
     try:
         config = load_config(dry_run=args.dry_run)
     except ValueError:
-        print("[ERROR] Check DATABASE_URL, API_KEY, FILE_SEARCH_STORE_NAME, DATA_DIR and SOURCE_LOCALE",
+        print("[ERROR] Check DATABASE_URL, OPENAI_API_KEY, VECTOR_STORE_ID, DATA_DIR and SOURCE_LOCALE",
               file=sys.stderr)
         return 1
 
-    store_id = config.file_search_store_name
+    store_id = config.vector_store_id
     database = config.data_dir / "sync.sqlite3"
     loader = ZendeskLoader(config.source_locale)
     transformer = MarkdownTransformer(config.data_dir / "articles")
@@ -33,8 +34,8 @@ def main(argv: list[str] | None = None) -> int:
     detector = ChangeDetector(strategy)
     history_failed = False
     print("[INFO] Starting dry-run prediction" if args.dry_run else "[INFO] Starting synchronization")
-    print(f"[INFO] Chunking: {strategy['type']}, size={strategy['max_tokens_per_chunk']}, "
-          f"overlap={strategy['max_overlap_tokens']}", flush=True)
+    print(f"[INFO] Chunking: {strategy['type']}, size={strategy['max_chunk_size_tokens']}, "
+          f"overlap={strategy['chunk_overlap_tokens']}", flush=True)
     try:
         with ExitStack() as stack:
             postgres = None
@@ -53,16 +54,11 @@ def main(argv: list[str] | None = None) -> int:
                 summary = predict(loader, transformer, detector, state, store_id, estimate_chunks)
             else:
                 assert state is not None
-                store = stack.enter_context(GeminiVectorStore(
+                store = stack.enter_context(OpenAIVectorStore(
                     config.api_key, store_id, on_progress=state.record_progress,
                 ))
                 pipeline = SyncPipeline(loader, transformer, detector, state, store)
-                if postgres:
-                    summary = pipeline.run(reconcile=lambda: store.verify_documents(
-                        postgres.active_names(), set(postgres.pending_cleanup(store_id)),
-                    ))
-                else:
-                    summary = pipeline.run()
+                summary = pipeline.run()
                 payload = report_payload(summary, strategy)
                 if postgres:
                     try:
@@ -77,13 +73,13 @@ def main(argv: list[str] | None = None) -> int:
         print("[ERROR] Execution failed. Check database, store settings and resource access")
         return 1
 
+    log_summary(summary)
     if not args.dry_run:
         try:
             write_report(config.data_dir / "last-run.json", payload)
         except OSError:
             print("[ERROR] Could not save last-run.json")
             return 1
-    log_summary(summary)
     return 0 if summary.status == "success" and not history_failed else 1
 
 

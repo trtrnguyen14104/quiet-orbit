@@ -9,7 +9,7 @@ class Config:
     data_dir: Path
     source_locale: str
     api_key: str = field(repr=False)
-    file_search_store_name: str = field(repr=False)
+    vector_store_id: str = field(repr=False)
     database_url: str = field(default="", repr=False)
 
 
@@ -38,9 +38,17 @@ def database_options(url: str) -> dict[str, str]:
     return options
 
 
+def valid_store_id(value: str) -> bool:
+    return isinstance(value, str) and bool(re.fullmatch(r"vs_[A-Za-z0-9][A-Za-z0-9_-]*", value))
+
+
 def load_config(*, dry_run: bool = False) -> Config:
-    key = os.getenv("API_KEY", "").strip()
-    store = os.getenv("FILE_SEARCH_STORE_NAME", "").strip()
+    key = os.getenv("OPENAI_API_KEY", "").strip()
+    if not key:
+        fallback = os.getenv("API_KEY", "").strip()
+        if fallback.startswith("sk-"):
+            key = fallback
+    store = os.getenv("VECTOR_STORE_ID", "").strip()
     data_dir = os.getenv("DATA_DIR", "./data").strip()
     locale = os.getenv("SOURCE_LOCALE", "en-us").strip()
 
@@ -53,10 +61,10 @@ def load_config(*, dry_run: bool = False) -> Config:
             errors.append("DATABASE_URL")
     elif os.getenv("RENDER"):
         errors.append("DATABASE_URL")
-    if not dry_run and not key:
-        errors.append("API_KEY")
-    if (store or not dry_run) and not re.fullmatch(r"fileSearchStores/[A-Za-z0-9_-]+", store):
-        errors.append("FILE_SEARCH_STORE_NAME")
+    if not dry_run and (not key or key.startswith("AIza")):
+        errors.append("OPENAI_API_KEY")
+    if (store or not dry_run) and not valid_store_id(store):
+        errors.append("VECTOR_STORE_ID")
     if not data_dir:
         errors.append("DATA_DIR")
     if not re.fullmatch(r"[A-Za-z]{2,3}(?:-[A-Za-z0-9]+)*", locale):
@@ -68,6 +76,6 @@ def load_config(*, dry_run: bool = False) -> Config:
         data_dir=Path(data_dir),
         source_locale=locale,
         api_key=key,
-        file_search_store_name=store,
+        vector_store_id=store,
         database_url=url,
     )

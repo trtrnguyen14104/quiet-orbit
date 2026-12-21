@@ -15,10 +15,10 @@ def main() -> int:
     args = parser.parse_args()
     try:
         config = load_config(dry_run=True)
-        if not config.database_url or not config.file_search_store_name:
+        if not config.database_url or not config.vector_store_id:
             raise ValueError
         with PostgresStateRepository(
-            config.database_url, config.file_search_store_name, read_only=True,
+            config.database_url, config.vector_store_id, read_only=True,
         ) as state:
             report = state.read_report(args.run_id)
     except Exception:

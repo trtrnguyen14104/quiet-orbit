@@ -42,7 +42,7 @@ CREATE TABLE IF NOT EXISTS sync_runs (
 class PostgresStateRepository(SQLState):
     """One direct, non-reconnecting session per run. Closing releases its store lock."""
 
-    def __init__(self, url: str, store_id: str, *, read_only: bool = False) -> None:
+    def __init__(self, url: str, store_id: str, *, read_only: bool = False, lock: bool = False) -> None:
         self._store = store_id
         self._key = int.from_bytes(hashlib.sha256(store_id.encode()).digest()[:8], signed=True)
         self._read_only = read_only
@@ -54,6 +54,11 @@ class PostgresStateRepository(SQLState):
             raise StateError("PostgreSQL connection failed. Check DATABASE_URL and TLS") from None
         try:
             self._execute("SET TIME ZONE 'UTC'")
+            if lock or not read_only:
+                if not store_id or not self._execute(
+                    "SELECT pg_try_advisory_lock(?)", (self._key,)
+                ).fetchone()[0]:
+                    raise StateError("Another synchronization owns this store")
             if read_only:
                 self._execute("SET default_transaction_read_only = on")
                 self.schema_ready = self._execute("""
@@ -61,10 +66,6 @@ class PostgresStateRepository(SQLState):
                        AND to_regclass('upload_recovery') IS NOT NULL
                 """).fetchone()[0]
             else:
-                if not store_id:
-                    raise StateError("Missing target store")
-                if not self._execute("SELECT pg_try_advisory_lock(?)", (self._key,)).fetchone()[0]:
-                    raise StateError("Another synchronization owns this store")
                 # Serialize first-time DDL across stores using the separate two-int key space.
                 with self._write(store_id):
                     self._execute("SELECT pg_advisory_xact_lock(17012, 1)")
@@ -110,11 +111,6 @@ class PostgresStateRepository(SQLState):
     def can_delete(self, store_id: str, name: str) -> bool:
         self._require_lock(store_id)
         return super().can_delete(store_id, name)
-
-    def active_names(self) -> set[str]:
-        return {row[0] for row in self._execute(
-            "SELECT remote_document_name FROM active WHERE store_id=?", (self._store,)
-        )}
 
     def save_report(self, report: dict) -> None:
         with self._write(self._store):

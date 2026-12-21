@@ -1,4 +1,4 @@
-"""Run from repository root after building quiet-orbit:render. No production inputs."""
+"""Run from repository root after building quiet-orbit:openai. No production inputs."""
 
 import json
 import os
@@ -8,12 +8,12 @@ import subprocess
 from contextlib import ExitStack
 
 
-IMAGE = "quiet-orbit:render"
+IMAGE = "quiet-orbit:openai"
 ROOT = Path(__file__).parent
 NAME = "quiet-test-" + secrets.token_hex(8)
 PASSWORD = secrets.token_hex(24)
 URL = f"postgresql://postgres:{PASSWORD}@db/postgres?sslmode=require&channel_binding=require"
-STORE = "fileSearchStores/simulation"
+STORE = "vs_simulation"
 
 
 def docker(*args, env=None, script=None, expect=0):
@@ -29,8 +29,8 @@ def docker(*args, env=None, script=None, expect=0):
     return result.stdout
 
 
-def application(*args, script=None, expect=0):
-    env = dict(RENDER="true", T12_TEST_URL=URL, FILE_SEARCH_STORE_NAME=STORE,
+def application(*args, script=None, expect=0, store=STORE):
+    env = dict(RENDER="true", T12_TEST_URL=URL, VECTOR_STORE_ID=store,
                SSL_CERT_FILE="/tls/server.crt")
     if args == ("-m", "src.export_report"):
         env["DATABASE_URL"] = URL
@@ -62,15 +62,24 @@ def run():
                "until pg_isready -h 127.0.0.1 -U postgres; do sleep 1; done")
         print(application("-", script=(ROOT / "contract.py").read_text()), flush=True)
         cases = {"A": 0, "B": 0, "C": 0, "D": 1, "E": 1, "retry": 0, "F": 1, "G": 0}
+        cases.update(J=130, resume=0, lost=1, recover=0, I=1, H=0)
+        inventory = [{}, {}]
         for case, code in cases.items():
-            script = (ROOT / "scenario.py").read_text()
-            output = application("-", case, script=script, expect=code)
+            if case == "I":
+                inventory = [{}, {}]
+            store = STORE + "_adopt" if case in ("H", "I") else STORE
+            script = (ROOT.parent / "offline_api.py").read_text()
+            script += f"\napi = OfflineAPI()\napi.uploads, api.links = {inventory!r}\n"
+            script += (ROOT / "scenario.py").read_text()
+            output = application("-", case, script=script, expect=code, store=store)
+            output, saved = output.split("INVENTORY ", 1)
+            inventory = json.loads(saved)
             assert "VERIFIED" in output, output
             if case == "G":
                 assert "Predicted Skipped: 30" in output and "Projected chunks (delta): 0" in output
             print(output.split("VERIFIED")[-1].strip(), "exit", code, flush=True)
         report = json.loads(application("-m", "src.export_report"))
-        assert report["skipped"] == 30 and report["pending_cleanup"] == 0
+        assert report["skipped"] == 29 and report["pending_cleanup"] == 0
     print("Report export and cleanup OK")
 
 

@@ -9,7 +9,7 @@ from src.storage.sql import SQLState
 class SQLiteStateRepository(SQLState):
     """Short local transactions. Only one sync job should manage a store at a time.
 
-    To reconcile upload_recovery, verify the operation/document against its store,
+    To reconcile upload_recovery, verify the File and association against its store,
     article and hash. For a confirmed active version, record its name and activate
     the matching SyncRecord. Only call confirm_failure after verified failure or
     absence. An intent without a remote ID is not proof of a rejected submission.

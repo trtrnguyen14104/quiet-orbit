@@ -20,12 +20,12 @@ from src.storage.postgres import PostgresStateRepository as State
 
 URL = os.environ["T12_TEST_URL"]
 assert database_options(URL)["host"] == "db"
-STORE = "fileSearchStores/contract"
+STORE = "vs_contract"
 DOC = Document(2**63 - 1, "body", Path("doc.md"), "url", "hash")
-OLD = SyncRecord(STORE, DOC.article_id, DOC.content_hash, STORE + "/documents/old",
+OLD = SyncRecord(STORE, DOC.article_id, DOC.content_hash, "file-old",
                  "url", datetime.now(UTC), ChangeDetector({}).indexing_signature)
-NEW = replace(OLD, remote_document_name=STORE + "/documents/new", content_hash="new")
-PROGRESS = UploadProgress(STORE, DOC.article_id, DOC.content_hash, "operations/test",
+NEW = replace(OLD, remote_document_name="file-new", content_hash="new")
+PROGRESS = UploadProgress(STORE, DOC.article_id, DOC.content_hash, "attached",
                           OLD.remote_document_name)
 
 
@@ -47,7 +47,7 @@ class Contract(unittest.TestCase):
         other = STORE + "-second"
         with State(URL, STORE) as db, State(URL, other) as second:
             db.activate(OLD)
-            second.activate(replace(NEW, store_id=other, remote_document_name=other + "/documents/b"))
+            second.activate(replace(NEW, store_id=other, remote_document_name="file-b"))
         with State(URL, STORE) as db:
             record = db.get(STORE, DOC.article_id)
             self.assertEqual(record, OLD)
@@ -83,7 +83,7 @@ class Contract(unittest.TestCase):
             self.assertEqual(db.pending_cleanup(STORE), [OLD.remote_document_name])
             self.assertFalse(db.can_delete(STORE, OLD.remote_document_name))
             self.assertEqual(db._db.execute("SELECT operation_name FROM upload_recovery").fetchone(),
-                             ("operations/test",))
+                             ("attached",))
             with self.assertRaises(StateError):
                 db.begin_upload(STORE, DOC, "sig")
             db.confirm_failure(STORE, DOC.article_id)

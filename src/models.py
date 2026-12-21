@@ -92,6 +92,8 @@ class RunSummary:
     source_complete: bool = False
     errors: list[str] = field(default_factory=list)
     chunks_estimated: int | None = None
+    unresolved_uploads: int = 0
+    store_usage_bytes_before: int | None = None
     warnings: list[str] = field(default_factory=list)
 
     def __post_init__(self) -> None:

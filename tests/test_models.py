@@ -10,8 +10,8 @@ from src.models import Article, Document, IndexResult, RunSummary, SyncRecord
 ARTICLE_ID = 360051014713
 URL = "https://support.optisigns.com/hc/en-us/articles/360051014713-How-to-Use-YouTube-with-OptiSigns"
 TIME = datetime(2026, 12, 20, 8, tzinfo=UTC)
-STORE = "fileSearchStores/test"
-REMOTE = f"{STORE}/documents/video"
+STORE = "vs_test"
+REMOTE = "file-video"
 INVALID_TIMESTAMPS = (
     TIME.replace(tzinfo=None),
     TIME.astimezone(timezone(timedelta(hours=7))),

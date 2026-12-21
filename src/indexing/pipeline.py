@@ -8,8 +8,13 @@ from src.indexing.detector import ChangeDetector
 from src.ingestion.loader import InsufficientArticles, ZendeskLoader
 from src.ingestion.transformer import MarkdownTransformer
 from src.models import Article, Document, IndexResult, RunSummary, SyncRecord
-from src.providers.base import UploadProgress, VectorStore, VectorStoreError, check_document
+from src.providers.base import UploadProgress, VectorStore, VectorStoreError, check_file_id, validate_document
 from src.storage.base import STATE_ERRORS, StateRepository
+
+
+def _status(error: VectorStoreError) -> str:
+    code = error.http_status
+    return f" (HTTP {code})" if type(code) is int and 100 <= code <= 599 else ""
 
 
 def _fetch(loader: ZendeskLoader, summary: RunSummary) -> list[Article]:
@@ -66,7 +71,6 @@ def _finish(summary: RunSummary, start: float) -> None:
 
 
 def _count_indexed(summary: RunSummary, result: IndexResult) -> None:
-    summary.files_uploaded += 1
     summary.files_indexed += 1
     if result.chunks_embedded is None:
         summary.chunks_embedded = None
@@ -90,17 +94,18 @@ class SyncPipeline:
         self.repository = repository
         self.store = vector_store
 
-    def run(self, *, reconcile: Callable[[], None] | None = None) -> RunSummary:
+    def run(self) -> RunSummary:
         start = monotonic()
         summary = RunSummary(str(uuid4()), datetime.now(UTC))
         store_id = self.store.store_id
         try:
-            self._sync(summary, reconcile)
+            self._sync(summary)
         except (*STATE_ERRORS, OverflowError, ValueError):
             summary.errors.append("State failure. Check database and upload_recovery")
         try:
             summary.pending_cleanup = len(self.repository.pending_cleanup(store_id))
             blocked = self.repository.unresolved_uploads(store_id)
+            summary.unresolved_uploads = len(blocked)
             if blocked:
                 summary.errors.append(
                     f"{len(blocked)} unresolved upload(s). Inspect upload_recovery in the database "
@@ -118,53 +123,53 @@ class SyncPipeline:
         _finish(summary, start)
         return summary
 
-    def _sync(self, summary: RunSummary, reconcile: Callable[[], None] | None) -> None:
-        if reconcile and self.repository.unresolved_uploads(self.store.store_id):
-            # The final summary reports unresolved intents, including missing source IDs.
+    def _sync(self, summary: RunSummary) -> None:
+        store_id = self.store.store_id
+        recovery = self.repository.recovery(store_id)
+        recovering = {progress.remote_document_name for progress, _, _ in recovery.values()
+                      if progress.remote_document_name}
+        active = self.repository.active_records(store_id)
+        pending = self.repository.pending_cleanup(store_id)
+        try:
+            summary.store_usage_bytes_before = self.store.verify_documents(
+                active, set(pending), recovering,
+            )
+        except VectorStoreError as exc:
+            summary.errors.append("Reconcile OpenAI store access and inventory with database state"
+                                  + _status(exc))
             return
-        verify = getattr(self.store, "verify_store", None)
-        if verify:
-            try:
-                verify()
-            except Exception:
-                summary.errors.append("Store verification failed. Check credentials and store access")
-                return
-        if reconcile:
-            try:
-                reconcile()
-            except VectorStoreError:
-                summary.errors.append("Reconcile Gemini documents with database state before syncing")
-                return
         articles = _fetch(self.loader, summary)
         if not summary.source_complete:
             return
-        store_id = self.store.store_id
-        blocked = self.repository.unresolved_uploads(store_id)
-        for name in self.repository.pending_cleanup(store_id):
+        for name in pending:
             if not self._cleanup(name, summary):
                 return
 
         summary.chunks_embedded = summary.chunks_estimated = 0
         summary.chunk_count_method = "exact"
+        by_article = {r.article_id: r for r in active.values()}
         for document in _documents(articles, self.transformer, summary):
             article_id = document.article_id
-            if article_id in blocked:
+            resume, signature, indexed = recovery.get(article_id, (None, "", False))
+            if resume and (not resume.remote_document_name
+                           or resume.content_hash != document.content_hash
+                           or signature != self.detector.indexing_signature):
                 summary.failed += 1
                 summary.errors.append(f"Article {article_id}: upload requires reconciliation")
                 continue
-            previous = self.repository.get(store_id, article_id)
+            previous = by_article.get(article_id)
             change = self.detector.detect(document, previous)
             if change == "skipped":
                 summary.skipped += 1
                 continue
 
             try:
-                record = self._index(document, summary)
+                record = self._index(document, summary, resume, indexed)
             except VectorStoreError as exc:
                 summary.failed += 1
-                summary.errors.append(f"Article {article_id}: upload or indexing failed")
+                summary.errors.append(f"Article {article_id}: upload or indexing failed{_status(exc)}")
                 if exc.global_failure:
-                    summary.errors.append("Store access or quota failure. Stopped early")
+                    summary.errors.append("Provider or progress write failure. Stopped early")
                     return
                 continue
             except (*STATE_ERRORS, ValueError):
@@ -180,12 +185,19 @@ class SyncPipeline:
                 if not self._cleanup(previous.remote_document_name, summary):
                     return
 
-    def _index(self, document: Document, summary: RunSummary) -> SyncRecord:
+    def _index(self, document: Document, summary: RunSummary,
+               resume: UploadProgress | None, indexed: bool) -> SyncRecord:
         store_id = self.store.store_id
         signature = self.detector.indexing_signature
-        self.repository.begin_upload(store_id, document, signature)
         try:
-            result = self.store.upload_and_wait(document)
+            validate_document(document)
+        except (OSError, ValueError):
+            raise VectorStoreError("Invalid local document") from None
+        if not resume:
+            self.repository.begin_upload(store_id, document, signature)
+        try:
+            result = (self.store.upload_and_wait(document, resume=resume) if resume
+                      else self.store.upload_and_wait(document))
         except VectorStoreError as exc:
             progress = exc.progress
             if progress and (progress.store_id, progress.article_id, progress.content_hash) != (
@@ -195,8 +207,9 @@ class SyncPipeline:
             name = progress.remote_document_name if progress else None
             if name:
                 # A returned document confirms upload even if indexing later fails.
-                check_document(store_id, name)
-                summary.files_uploaded += 1
+                check_file_id(name)
+                if not resume:
+                    summary.files_uploaded += 1
             if exc.upload_uncertain:
                 if progress:
                     self.repository.record_progress(progress)
@@ -204,14 +217,21 @@ class SyncPipeline:
                 self.repository.confirm_failure(store_id, document.article_id, name)
             raise
         except Exception:
-            # Unknown exceptions cannot prove rejection. Keep the durable reservation.
-            raise VectorStoreError("Unconfirmed upload") from None
+            # Keep the durable reservation and stop on unexpected failures.
+            error = VectorStoreError("Unconfirmed upload")
+            error.global_failure = True
+            raise error from None
 
         try:
-            check_document(store_id, result.remote_document_name)
+            check_file_id(result.remote_document_name)
+            if resume and resume.remote_document_name != result.remote_document_name:
+                raise ValueError
         except ValueError:
             raise VectorStoreError("Invalid document identity") from None
-        _count_indexed(summary, result)
+        if not resume:
+            summary.files_uploaded += 1
+        if not indexed:
+            _count_indexed(summary, result)
         record = SyncRecord(
             store_id, document.article_id, document.content_hash, result.remote_document_name,
             document.source_url, datetime.now(UTC), signature,
@@ -236,7 +256,8 @@ class SyncPipeline:
         except STATE_ERRORS:
             raise
         except Exception as exc:
-            summary.errors.append("Document cleanup failed. Retained for the next run")
+            status = _status(exc) if isinstance(exc, VectorStoreError) else ""
+            summary.errors.append(f"Document cleanup failed{status}. Retained for the next run")
             return not (isinstance(exc, VectorStoreError) and exc.global_failure)
         self.repository.acknowledge_cleanup(store_id, name)
         return True
@@ -257,15 +278,19 @@ def predict(
     summary = Prediction(str(uuid4()), datetime.now(UTC))
     articles = _fetch(loader, summary)
     summary.comparison_available = bool(store_id and repository)
-    blocked = repository.unresolved_uploads(store_id) if repository and store_id else set()
+    blocked = set()
+    by_article = {}
+    if repository and store_id and articles:
+        blocked = repository.unresolved_uploads(store_id)
+        by_article = {r.article_id: r for r in repository.active_records(store_id).values()}
     if blocked:
         summary.errors.append(f"{len(blocked)} upload(s) require reconciliation")
     for document in _documents(articles, transformer, summary):
-        if repository and store_id:
+        if summary.comparison_available:
             if document.article_id in blocked:
                 summary.failed += 1
                 continue
-            change = detector.detect(document, repository.get(store_id, document.article_id))
+            change = detector.detect(document, by_article.get(document.article_id))
             if change == "skipped":
                 summary.skipped += 1
                 continue
