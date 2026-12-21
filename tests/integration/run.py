@@ -46,8 +46,6 @@ def run():
         cleanup.callback(docker, "network", "rm", network)
         docker("volume", "create", NAME)
         cleanup.callback(docker, "volume", "rm", NAME)
-        # Only the throwaway certificate is mounted. The private key is readable
-        # by postgres:16-alpine (uid 70), never by the application (uid 10001).
         docker("run", "--rm", "--network", "none", "-v", NAME + ":/tls", "--user", "0",
                IMAGE, "sh", "-ec", "openssl req -x509 -newkey rsa:2048 -nodes -days 1 "
                "-subj /CN=db -addext subjectAltName=DNS:db -keyout /tls/server.key "
@@ -62,12 +60,12 @@ def run():
                "until pg_isready -h 127.0.0.1 -U postgres; do sleep 1; done")
         print(application("-", script=(ROOT / "contract.py").read_text()), flush=True)
         cases = {"A": 0, "B": 0, "C": 0, "D": 1, "E": 1, "retry": 0, "F": 1, "G": 0}
-        cases.update(J=130, resume=0, lost=1, recover=0, I=1, H=0)
+        cases.update(J=130, resume=0, lost=1, recover=0, I=1)
         inventory = [{}, {}]
         for case, code in cases.items():
             if case == "I":
                 inventory = [{}, {}]
-            store = STORE + "_adopt" if case in ("H", "I") else STORE
+            store = STORE + "_untracked" if case == "I" else STORE
             script = (ROOT.parent / "offline_api.py").read_text()
             script += f"\napi = OfflineAPI()\napi.uploads, api.links = {inventory!r}\n"
             script += (ROOT / "scenario.py").read_text()

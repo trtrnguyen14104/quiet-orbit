@@ -47,7 +47,6 @@ class SQLState(ABC):
                 for article, digest, name, url, at, signature in rows}
 
     def recovery(self, store_id: str) -> dict[int, tuple[UploadProgress, str, bool]]:
-        # Keep the existing nullable operation_name column for the upload stage.
         rows = self._execute("""
             SELECT article_id, content_hash, operation_name, remote_document_name,
                    indexing_signature, indexed_at FROM upload_recovery WHERE store_id=?
@@ -55,39 +54,6 @@ class SQLState(ABC):
         return {article: (UploadProgress(store_id, article, digest, stage, name),
                           signature, indexed is not None)
                 for article, digest, stage, name, signature, indexed in rows}
-
-    def adopt(self, record: SyncRecord, *, dry_run: bool) -> str:
-        store = record.store_id
-        check_file_id(record.remote_document_name)
-
-        def inspect() -> str:
-            if self.pending_cleanup(store) or self.unresolved_uploads(store):
-                raise StateError("Pending cleanup or recovery")
-            active = self.active_records(store)
-            if active:
-                existing = active.get(record.remote_document_name)
-                if len(active) == 1 and existing and (
-                    existing.article_id, existing.content_hash, existing.source_url,
-                    existing.indexing_signature
-                ) == (record.article_id, record.content_hash, record.source_url,
-                      record.indexing_signature):
-                    return "already adopted"
-                raise StateError("Conflicting active state")
-            return "ready"
-
-        if dry_run:
-            return inspect()
-        with self._write(store):
-            status = inspect()
-            if status == "ready":
-                self._execute("""
-                    INSERT INTO active (store_id, article_id, content_hash, remote_document_name,
-                                        source_url, synced_at, indexing_signature)
-                    VALUES (?, ?, ?, ?, ?, ?, ?)
-                """, (store, record.article_id, record.content_hash, record.remote_document_name,
-                      record.source_url, record.synced_at.isoformat(), record.indexing_signature))
-                return "adopted"
-            return status
 
     def activate(self, record: SyncRecord) -> None:
         """Commit the new version, retire the old name and clear its upload intent."""

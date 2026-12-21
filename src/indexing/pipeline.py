@@ -206,7 +206,6 @@ class SyncPipeline:
                 raise
             name = progress.remote_document_name if progress else None
             if name:
-                # A returned document confirms upload even if indexing later fails.
                 check_file_id(name)
                 if not resume:
                     summary.files_uploaded += 1
@@ -217,7 +216,6 @@ class SyncPipeline:
                 self.repository.confirm_failure(store_id, document.article_id, name)
             raise
         except Exception:
-            # Keep the durable reservation and stop on unexpected failures.
             error = VectorStoreError("Unconfirmed upload")
             error.global_failure = True
             raise error from None
@@ -236,7 +234,6 @@ class SyncPipeline:
             store_id, document.article_id, document.content_hash, result.remote_document_name,
             document.source_url, datetime.now(UTC), signature,
         )
-        # Persist evidence separately so a failed activation cannot roll it back.
         self.repository.record_progress(
             UploadProgress(store_id, document.article_id, document.content_hash,
                            remote_document_name=result.remote_document_name),

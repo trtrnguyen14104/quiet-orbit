@@ -1,4 +1,3 @@
-# Only runtime inputs belong in the build context.
 **
 !requirements.txt
 !main.py

@@ -6,13 +6,11 @@ import httpx2
 import pytest
 
 from offline_api import OfflineAPI
-from src.adopt_file import adopt
 from src.indexing.chunking import chunking_strategy, remote_strategy
 from src.indexing.detector import ChangeDetector
 from src.models import Document
 from src.providers.base import VectorStoreError, check_file_id
 from src.providers.openai_store import OpenAIVectorStore
-from src.storage.base import StateError
 from src.storage.sqlite import SQLiteStateRepository
 
 
@@ -195,55 +193,6 @@ def test_inventory_pagination(store, api, doc):
         object="list", data=[], has_more=False)) if path.endswith("/files") else None
     with pytest.raises(VectorStoreError):
         store.verify_documents({}, set(api.links), set())
-
-
-def existing(store, state, doc, dry=False):
-    return adopt(store, state, file_id="file-d1", article_id=42, sha256=doc.content_hash,
-                 locale="en-us", dry_run=dry)
-
-
-def test_adoption(store, state, doc, api):
-    store.upload_and_wait(doc)
-    api.requests.clear()
-    assert existing(store, state, doc, True) == "ready"
-    assert not state.get(api.sid, 42)
-    assert existing(store, state, doc) == "adopted"
-    before = state.get(api.sid, 42)
-    assert existing(store, state, doc) == "already adopted"
-    assert before == state.get(api.sid, 42)
-    detector = ChangeDetector(chunking_strategy())
-    assert detector.detect(doc, before) == "skipped"
-    assert detector.detect(replace(doc, content_hash="changed"), before) == "updated"
-    assert not api.calls("POST") and not api.calls("DELETE")
-    assert "/files/file-d1/content" not in api.calls("GET")
-    state.activate(replace(before, content_hash="conflict"))
-    with pytest.raises(StateError):
-        existing(store, state, doc)
-
-
-@pytest.mark.parametrize("field", ["status", "vector_store_id", "id", "chunking", "article_id",
-                                   "source_url", "content_hash", "bytes", "filename", "parsed",
-                                   "extra", "recovery"])
-def test_adoption_guards(store, state, doc, api, field):
-    store.upload_and_wait(doc)
-    item = api.links["file-d1"]
-    if field == "chunking":
-        item["chunking_strategy"]["static"]["chunk_overlap_tokens"] = 400
-    elif field in ("source_url", "content_hash", "article_id"):
-        item["attributes"][field] = "wrong"
-    elif field in ("bytes", "filename"):
-        api.uploads["file-d1"][0][field] = 1
-    elif field == "parsed":
-        api.uploads["file-d1"][1] += "!"
-    elif field == "extra":
-        store.upload_and_wait(doc)
-    elif field == "recovery":
-        state.begin_upload(api.sid, doc, "signature")
-    else:
-        item[field] = "different"
-    with pytest.raises((StateError, VectorStoreError)):
-        existing(store, state, doc)
-    assert not state.get(api.sid, 42)
 
 
 def test_rejected_attachment_reuses_file(store, api, doc):

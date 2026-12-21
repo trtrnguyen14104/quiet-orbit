@@ -250,7 +250,6 @@ def test_dry_run_read_only_delta_with_pending_cleanup(job, monkeypatch, tmp_path
     monkeypatch.delenv("OPENAI_API_KEY")
     files = [tmp_path / "sync.sqlite3", tmp_path / "last-run.json"]
     before = [p.read_bytes() for p in files]
-    # Prediction must not make a database round trip per article.
     monkeypatch.setattr(main.SQLiteStateRepository, "get", Mock(side_effect=AssertionError))
     assert main.main(["--dry-run"]) == 0
     constructor.assert_not_called()

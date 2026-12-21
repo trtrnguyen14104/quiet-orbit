@@ -124,7 +124,6 @@ class _ArticleConverter(MarkdownConverter):
         if isinstance(el, _Anchor):
             return f'<a id="{escape(el)}"></a>'
         text = super().process_text(el, parent_tags)
-        # Inline code bypasses escape(), but pipes still delimit table cells.
         if parent_tags and "_noformat" in parent_tags and parent_tags & {"th", "td"}:
             return text.replace("|", r"\|")
         return text

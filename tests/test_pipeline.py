@@ -288,7 +288,6 @@ def test_interruption_before_progress_does_not_replay(batch, tmp_path, monkeypat
     source, store, run = batch
 
     def interrupt(doc):
-        # A separate writer can acquire the lock while the remote call is in flight.
         with sqlite3.connect(tmp_path / "sync.sqlite3", timeout=0) as db:
             db.execute("BEGIN IMMEDIATE")
             assert db.execute("SELECT article_id FROM upload_recovery").fetchall() == [(1,)]

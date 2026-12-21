@@ -1,12 +1,10 @@
 """OpenAI Files and Vector Store Files. Only associations are retired."""
 
-import hashlib
 import logging
 import time
 from collections import Counter
 from collections.abc import Callable
 from contextlib import contextmanager
-from pathlib import Path
 from typing import Self
 
 import openai
@@ -18,7 +16,6 @@ from src.models import Document, IndexResult, SyncRecord
 from src.providers.base import UploadProgress, VectorStoreError, check_file_id, validate_document
 
 
-# Even with OPENAI_LOG=debug, keep request and response details out of job logs.
 logging.getLogger("openai").setLevel(logging.WARNING)
 
 
@@ -171,7 +168,6 @@ class OpenAIVectorStore:
                 _file(file, fid, document.path.name, len(raw))
                 item = self._lookup(fid) if resume else None
                 if item is None:
-                    # Never replay a POST whose response may have been lost.
                     _require(progress.stage == "uploaded", "Unconfirmed attachment")
                     progress = UploadProgress(*key, "attaching", fid)
                     self._progress(progress)
@@ -181,7 +177,6 @@ class OpenAIVectorStore:
                             attributes=_attributes(document), chunking_strategy=remote_strategy())
                     except openai.APIStatusError as exc:
                         if exc.status_code in (401, 403, 429):
-                            # Explicit rejection. Recheck the association on the next run.
                             progress = UploadProgress(*key, "uploaded", fid)
                         raise
                     _identity(linked, self.store_id, fid)
@@ -208,37 +203,11 @@ class OpenAIVectorStore:
                 exc.upload_uncertain = not terminal
             raise
 
-    def verify_existing(self, file_id: str, article_id: int, digest: str, locale: str) -> str:
-        """Verify parsed Markdown against an independently supplied historical hash."""
-        with _safe():
-            check_file_id(file_id)
-            file = self._read.files.retrieve(file_id)
-            item = self._lookup(file_id)
-            _require(item and item.status == "completed", "Missing completed association")
-            pages = self._files.content(file_id, vector_store_id=self.store_id)
-            texts = []
-            for page in pages.iter_pages():
-                _require(page.has_next_page() or not (getattr(page, "has_more", False)
-                         or getattr(page, "next_page", None)), "Incomplete parsed content")
-                texts.extend(part.text for part in page.data if part.type == "text")
-            markdown = "".join(texts)
-            raw = markdown.encode("utf-8")
-            _require(hashlib.sha256(raw).hexdigest() == digest, "Parsed Markdown mismatch")
-            filename = f"{article_id}.md"
-            _file(file, file_id, filename, len(raw))
-            url = item.attributes["source_url"]
-            prefix = f"https://support.optisigns.com/hc/{locale}/articles/{article_id}"
-            _require((url == prefix or url.startswith(prefix + "-"))
-                     and markdown.splitlines()[2] == f"Article URL: {url}", "Unexpected source")
-            _completed(item, Document(article_id, markdown, Path(filename), url, digest))
-            return url
-
     def delete_document(self, document_name: str) -> None:
         with _safe():
             check_file_id(document_name)
             self.verify_store()
             if self._lookup(document_name) is None:
-                # A missing GET alone can also mean a temporarily inconsistent view.
                 store = self.verify_store()
                 names = set()
                 for item in self._files.list(vector_store_id=self.store_id, limit=100):

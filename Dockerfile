@@ -19,7 +19,6 @@ COPY main.py ./
 COPY src/ ./src/
 
 USER 10001:10001
-# psycopg-binary bundles OpenSSL with its own default CA paths.
 ENV SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
 RUN test -r "$SSL_CERT_FILE" && test -s "$SSL_CERT_FILE"
 CMD ["python", "main.py"]

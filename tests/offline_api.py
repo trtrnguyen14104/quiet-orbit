@@ -71,9 +71,6 @@ class OfflineAPI:
             if req.method == "DELETE":
                 del self.links[fid]
                 body = dict(id=fid, deleted=True)
-            elif path.endswith("/content"):
-                body = dict(object="list", data=[dict(type="text", text=self.uploads[fid][1])],
-                            has_more=False)
             else:
                 body = self.links[fid]
         else:

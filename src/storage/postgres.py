@@ -42,7 +42,7 @@ CREATE TABLE IF NOT EXISTS sync_runs (
 class PostgresStateRepository(SQLState):
     """One direct, non-reconnecting session per run. Closing releases its store lock."""
 
-    def __init__(self, url: str, store_id: str, *, read_only: bool = False, lock: bool = False) -> None:
+    def __init__(self, url: str, store_id: str, *, read_only: bool = False) -> None:
         self._store = store_id
         self._key = int.from_bytes(hashlib.sha256(store_id.encode()).digest()[:8], signed=True)
         self._read_only = read_only
@@ -54,7 +54,7 @@ class PostgresStateRepository(SQLState):
             raise StateError("PostgreSQL connection failed. Check DATABASE_URL and TLS") from None
         try:
             self._execute("SET TIME ZONE 'UTC'")
-            if lock or not read_only:
+            if not read_only:
                 if not store_id or not self._execute(
                     "SELECT pg_try_advisory_lock(?)", (self._key,)
                 ).fetchone()[0]:
@@ -66,7 +66,6 @@ class PostgresStateRepository(SQLState):
                        AND to_regclass('upload_recovery') IS NOT NULL
                 """).fetchone()[0]
             else:
-                # Serialize first-time DDL across stores using the separate two-int key space.
                 with self._write(store_id):
                     self._execute("SELECT pg_advisory_xact_lock(17012, 1)")
                     self._db.execute(_SCHEMA)

@@ -10,7 +10,6 @@ ChangeType = Literal["added", "updated", "skipped"]
 
 class ChangeDetector:
     def __init__(self, strategy: Mapping[str, str | int]) -> None:
-        # The local estimator does not affect the remote index.
         settings = {k: v for k, v in strategy.items() if not k.startswith("estimation_")}
         settings["provider"] = "openai"
         self.indexing_signature = json.dumps(settings, sort_keys=True, separators=(",", ":"))

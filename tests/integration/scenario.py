@@ -9,7 +9,6 @@ import httpx
 import psycopg
 
 import main
-from src.adopt_file import main as adopt_cli
 from src.config import database_options
 from src.ingestion.loader import ZendeskLoader
 from src.ingestion.transformer import MarkdownTransformer
@@ -43,7 +42,7 @@ def snapshot():
 
 before = snapshot()
 version = {"B": "A", "retry": "E", "F": "E", "G": "E", "resume": "J",
-           "recover": "lost", "H": "I"}.get(case, case)
+           "recover": "lost"}.get(case, case)
 rows = [{"id": n, "title": "Title", "body": "<p>Synthetic " + (version if n == 1 else "A") + "</p>",
          "html_url": f"https://support.optisigns.com/hc/en-us/articles/{n}",
          "updated_at": "2026-01-01T00:00:00Z"} for n in range(1, 31)]
@@ -81,27 +80,17 @@ if case == "lost":
 with httpx.Client(transport=transport) as client, patch(
     "main.ZendeskLoader", lambda locale: ZendeskLoader(locale, client=client)
 ), patch("src.providers.openai_store.openai.OpenAI", side_effect=api.client) as constructor:
-    if case in ("I", "H"):
+    if case == "I":
         article = ZendeskLoader("en-us", client=client).fetch_articles()[0]
         doc = MarkdownTransformer(data / "articles").transform(article)
-        if case == "I":
-            with OpenAIVectorStore("dummy", store, on_progress=lambda _: None) as target:
-                target.upload_and_wait(doc)
-            api.requests.clear()
-    if case == "H":
-        args = ["--article-id", "1", "--file-id", "file-d1", "--sha256", doc.content_hash]
-        assert adopt_cli([*args, "--dry-run"]) == 0 and snapshot() == before
-        assert adopt_cli(args) == 0
-        once = snapshot()
-        assert len(once["active"]) == 1
-        code = adopt_cli(args)
-        assert once == snapshot() and not api.calls("POST")
-    else:
-        try:
-            code = main.main(["--dry-run"] if case == "G" else [])
-        except KeyboardInterrupt:
-            assert case == "J"
-            code = 130
+        with OpenAIVectorStore("dummy", store, on_progress=lambda _: None) as target:
+            target.upload_and_wait(doc)
+        api.requests.clear()
+    try:
+        code = main.main(["--dry-run"] if case == "G" else [])
+    except KeyboardInterrupt:
+        assert case == "J"
+        code = 130
 
 after = snapshot()
 assert not (data / "sync.sqlite3").exists()
@@ -113,7 +102,7 @@ elif case == "J":
     assert after["active"] == before["active"]
     assert after["upload_recovery"][0][6:8] == ("uploaded", "file-d34")
     assert not (data / "last-run.json").exists()
-elif case != "H":
+else:
     report = json.loads((data / "last-run.json").read_bytes())
     assert len(after["sync_runs"]) == len(before["sync_runs"]) + 1
     assert any(row[-1] == report for row in after["sync_runs"])
